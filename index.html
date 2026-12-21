@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>呼び出しアラート</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #f4f6f8; color: #222; }
+  main { max-width: 480px; margin: 0 auto; padding: 16px; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .card { background: #fff; border-radius: 12px; padding: 14px; margin-bottom: 12px; box-shadow: 0 1px 3px #0002; }
+  button { font-size: 16px; padding: 12px 16px; border: 0; border-radius: 10px; background: #2563eb; color: #fff; cursor: pointer; }
+  button.sub { background: #e5e7eb; color: #222; }
+  button.big { width: 100%; font-size: 20px; padding: 18px; }
+  button.stop { background: #dc2626; }
+  input[type=text] { font-size: 16px; padding: 10px; width: 100%; border: 1px solid #ccc; border-radius: 8px; }
+  .row { display: flex; gap: 8px; }
+  .row input { flex: 1; }
+  ul { list-style: none; padding: 0; margin: 10px 0 0; }
+  li { display: flex; justify-content: space-between; align-items: center; padding: 8px 0; border-bottom: 1px solid #eee; }
+  li button { padding: 6px 10px; font-size: 14px; background: #e5e7eb; color: #222; }
+  #status { font-weight: bold; }
+  #heard { min-height: 3em; color: #555; font-size: 14px; }
+  .small { font-size: 13px; color: #666; }
+  #alarm { display: none; position: fixed; inset: 0; z-index: 10; background: #dc2626; color: #fff;
+           flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 24px; }
+  #alarm.on { display: flex; animation: flash 0.6s infinite alternate; }
+  #alarm h2 { font-size: 32px; margin: 0 0 8px; }
+  #alarm p { font-size: 22px; margin: 0 0 24px; }
+  #alarm button { background: #fff; color: #dc2626; font-size: 22px; padding: 18px 40px; }
+  @keyframes flash { from { background: #dc2626; } to { background: #f97316; } }
+  #dark { display: none; position: fixed; inset: 0; z-index: 5; background: #000; color: #333;
+          align-items: flex-end; justify-content: center; padding: 24px; font-size: 14px; }
+  #dark.on { display: flex; }
+</style>
+</head>
+<body>
+<main>
+  <h1>🔔 呼び出しアラート</h1>
+
+  <div class="card">
+    <div class="small">呼ばれたい言葉を登録（例：田中、3番、次は新宿）</div>
+    <div class="row" style="margin-top:8px">
+      <input type="text" id="wordInput" placeholder="ことばを入力">
+      <button id="addBtn">追加</button>
+    </div>
+    <ul id="wordList"></ul>
+  </div>
+
+  <div class="card">
+    <button class="big" id="toggleBtn">▶ 聞き取りスタート</button>
+    <p>状態：<span id="status">停止中</span></p>
+    <div class="small">いま聞こえた言葉：</div>
+    <div id="heard">-</div>
+  </div>
+
+  <div class="card">
+    <button class="sub" id="darkBtn" style="width:100%">🌑 黒画面モード（タップで戻る）</button>
+    <p class="small">画面をつけたまま真っ黒にします。電池をなるべく節約できます。画面が消えると、ブラウザはマイクを止めます。</p>
+    <button class="sub" id="testBtn" style="width:100%">🔊 アラートをテスト</button>
+  </div>
+
+  <p class="small" id="warn"></p>
+</main>
+
+<div id="alarm">
+  <h2>🔔 呼ばれました！</h2>
+  <p id="alarmWord"></p>
+  <button id="stopBtn">止める</button>
+</div>
+<div id="dark">タップで戻る</div>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  let words = JSON.parse(localStorage.getItem('words') || '[]');
+  let listening = false, rec = null, wakeLock = null;
+  let audioCtx = null, beepTimer = null, lastAlertAt = 0;
+
+  // ---- ことば一覧 ----
+  function save() { localStorage.setItem('words', JSON.stringify(words)); }
+  function renderWords() {
+    const ul = $('wordList'); ul.innerHTML = '';
+    words.forEach((w, i) => {
+      const li = document.createElement('li');
+      li.innerHTML = '<span></span><button>削除</button>';
+      li.firstChild.textContent = w;
+      li.lastChild.onclick = () => { words.splice(i, 1); save(); renderWords(); };
+      ul.appendChild(li);
+    });
+  }
+  function addWord() {
+    const v = $('wordInput').value.trim();
+    if (v && !words.includes(v)) { words.push(v); save(); renderWords(); }
+    $('wordInput').value = '';
+  }
+  $('addBtn').onclick = addWord;
+  $('wordInput').onkeydown = e => { if (e.key === 'Enter') addWord(); };
+
+  // ---- 文字をそろえて比べる（ひらがな/カタカナ、全角/半角、空白を無視） ----
+  function norm(s) {
+    return s.normalize('NFKC').toLowerCase()
+      .replace(/[\u30a1-\u30f6]/g, c => String.fromCharCode(c.charCodeAt(0) - 0x60))
+      .replace(/[\s、。,.!?！？ー・]/g, '');
+  }
+  function findMatch(text) {
+    const t = norm(text);
+    return words.find(w => norm(w) && t.includes(norm(w)));
+  }
+
+  // ---- アラート ----
+  function beep() {
+    if (!audioCtx) return;
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type = 'square'; o.frequency.value = 880;
+    g.gain.value = 0.3;
+    o.connect(g); g.connect(audioCtx.destination);
+    o.start(); o.stop(audioCtx.currentTime + 0.25);
+  }
+  function alertUser(word) {
+    if (Date.now() - lastAlertAt < 3000 && $('alarm').classList.contains('on')) return;
+    lastAlertAt = Date.now();
+    $('dark').classList.remove('on');
+    $('alarmWord').textContent = '「' + word + '」が聞こえました';
+    $('alarm').classList.add('on');
+    clearInterval(beepTimer);
+    beep(); beepTimer = setInterval(beep, 600);
+    if (navigator.vibrate) navigator.vibrate([500, 200, 500, 200, 500, 200, 500]);
+    if ('Notification' in window && Notification.permission === 'granted') {
+      try { new Notification('🔔 呼ばれました', { body: '「' + word + '」が聞こえました', requireInteraction: true }); } catch (e) {}
+    }
+  }
+  function stopAlert() {
+    clearInterval(beepTimer);
+    $('alarm').classList.remove('on');
+    if (navigator.vibrate) navigator.vibrate(0);
+  }
+  $('stopBtn').onclick = stopAlert;
+  $('testBtn').onclick = () => {
+    ensureAudio();
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    alertUser('テスト');
+  };
+
+  function ensureAudio() {
+    if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+  }
+
+  // ---- 音声認識 ----
+  function setStatus(s) { $('status').textContent = s; }
+  function startRec() {
+    rec = new SR();
+    rec.lang = 'ja-JP';
+    rec.continuous = true;
+    rec.interimResults = true;
+    rec.onresult = e => {
+      let text = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) text += e.results[i][0].transcript;
+      $('heard').textContent = text;
+      const hit = findMatch(text);
+      if (hit) alertUser(hit);
+    };
+    rec.onstart = () => setStatus('聞いています…');
+    rec.onerror = e => {
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        setStatus('マイクが許可されていません'); stopListening();
+      }
+    };
+    // 認識は自動で止まるので、聞き取り中なら再開する
+    rec.onend = () => { if (listening) setTimeout(() => { try { startRec(); } catch (e) {} }, 300); };
+    rec.start();
+  }
+  async function startListening() {
+    if (!SR) return;
+    if (!words.length) { alert('先に、ことばを登録してください'); return; }
+    ensureAudio();
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    listening = true;
+    $('toggleBtn').textContent = '■ ストップ';
+    $('toggleBtn').classList.add('stop');
+    try { if ('wakeLock' in navigator) wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    startRec();
+  }
+  function stopListening() {
+    listening = false;
+    try { rec && rec.stop(); } catch (e) {}
+    try { wakeLock && wakeLock.release(); } catch (e) {}
+    wakeLock = null;
+    $('toggleBtn').textContent = '▶ 聞き取りスタート';
+    $('toggleBtn').classList.remove('stop');
+    if ($('status').textContent === '聞いています…') setStatus('停止中');
+  }
+  $('toggleBtn').onclick = () => listening ? (stopListening(), setStatus('停止中')) : startListening();
+
+  // 画面に戻ったら、画面ロックを取り直す
+  document.addEventListener('visibilitychange', async () => {
+    if (listening && document.visibilityState === 'visible' && 'wakeLock' in navigator) {
+      try { wakeLock = await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+  });
+
+  // ---- 黒画面 ----
+  $('darkBtn').onclick = () => $('dark').classList.add('on');
+  $('dark').onclick = () => $('dark').classList.remove('on');
+
+  // ---- 非対応の警告 ----
+  if (!SR) {
+    $('warn').textContent = '⚠ このブラウザは音声認識に未対応です。Android版Chromeかデスクトップ版Chromeを使ってください。';
+    $('toggleBtn').disabled = true;
+  } else if (location.protocol === 'file:') {
+    $('warn').textContent = '⚠ マイクを使うには https か localhost で開く必要があります。';
+  }
+  renderWords();
+})();
+</script>
+</body>
+</html>
