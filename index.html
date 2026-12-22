@@ -140,9 +140,16 @@
   $('stopBtn').onclick = stopAlert;
   $('testBtn').onclick = () => {
     ensureAudio();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    askNotif();
     alertUser('テスト');
   };
+
+  let askedNotif = false;
+  function askNotif() {
+    if (askedNotif) return;
+    askedNotif = true;
+    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+  }
 
   function ensureAudio() {
     if (!audioCtx) audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -167,6 +174,8 @@
     rec.onerror = e => {
       if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
         setStatus('マイクが許可されていません'); stopListening();
+      } else if (e.error === 'network') {
+        setStatus('音声認識につながりません（Braveでは動きません。Chromeで開いてください）');
       }
     };
     // 認識は自動で止まるので、聞き取り中なら再開する
@@ -177,7 +186,7 @@
     if (!SR) return;
     if (!words.length) { alert('先に、ことばを登録してください'); return; }
     ensureAudio();
-    if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
+    askNotif();
     listening = true;
     $('toggleBtn').textContent = '■ ストップ';
     $('toggleBtn').classList.add('stop');
