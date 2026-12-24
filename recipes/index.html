@@ -1,0 +1,86 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>おうちで、あの味</title>
+<style>
+:root{--bg:#fffaf3;--card:#fff;--fg:#2b2320;--sub:#75665e;--line:#eadfd2;--accent:#c8461e;--good:#1d7a46}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1816;--card:#27211e;--fg:#f3ece6;--sub:#b8a9a0;--line:#40362f;--accent:#ff8a5c;--good:#66d199}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;line-height:1.7}
+main{max-width:640px;margin:auto;padding:16px}
+h1{font-size:1.6rem;margin:8px 0}
+h2{font-size:1.2rem;margin:0}
+h3{font-size:1rem;margin:16px 0 4px}
+.sub{color:var(--sub);font-size:.85rem}
+article{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:16px;margin:16px 0}
+.price{display:flex;flex-wrap:wrap;gap:4px 16px;margin:8px 0}
+.save{color:var(--good);font-weight:700;font-size:1.3rem}
+summary{cursor:pointer;color:var(--accent);font-weight:700;padding:8px 0}
+label{display:flex;gap:10px;padding:6px 0;align-items:flex-start}
+input[type=checkbox]{width:22px;height:22px;flex:none;margin-top:3px;accent-color:var(--accent)}
+input:checked+span{opacity:.45;text-decoration:line-through}
+table{width:100%;border-collapse:collapse;font-size:.9rem}
+td{border-bottom:1px solid var(--line);padding:4px 0}
+td+td{text-align:right;white-space:nowrap}
+input[type=number]{width:5.5em;font:inherit;text-align:right;background:var(--bg);color:var(--fg);border:1px solid var(--line);border-radius:8px}
+button{font:inherit;background:none;color:var(--sub);border:1px solid var(--line);border-radius:8px;padding:4px 12px}
+</style>
+</head>
+<body>
+<main>
+<h1>おうちで、あの味 🍜🥟🍔</h1>
+<p>チェーン店「風」の味を家で作るレシピと、どれくらいお得かのまとめです。</p>
+<p class="sub">非公式のサイトです。各社とは関係ありません。レシピは「近い味」を目指したもので、お店の作り方ではありません。</p>
+<div id="list"></div>
+<p class="sub">お店の値段：2026年12月に調べた目安（税込・単品）。地域やお店で違います。<br>
+材料費：使う分だけで計算した仮の目安。光熱費と手間は入っていません。最初は調味料などをまとめて買うので、もっとかかります。</p>
+</main>
+<script>
+const recipes=[
+{id:"ramen",name:"中華そば風",shop:"日高屋",price:420,unit:"1杯",time:"15分",allergy:"小麦など",
+ items:[["中華生麺 1玉",50],["鶏ガラスープの素 小さじ2",15],["しょうゆ 大さじ1",5],["オイスターソース 小さじ1/2・ごま油 小さじ1・おろし生姜 少し",15],["チャーシュー 2枚",90],["メンマ 20g",30],["長ねぎ 少し",10]],
+ steps:["麺をゆでるお湯をわかす","別の鍋で水350mlをわかす","鍋にスープの素・しょうゆ・オイスター・生姜を入れる","麺を袋の時間どおりにゆでて、湯を切る","丼にごま油とスープを入れ、麺を入れる","チャーシュー・メンマ・ねぎをのせる"]},
+{id:"gyoza",name:"焼き餃子風",shop:"餃子の王将",price:363,unit:"6個",time:"30分",allergy:"小麦・豚肉など",
+ items:[["餃子の皮 6枚",30],["豚ひき肉 60g",80],["キャベツ 80g",20],["にら 10g",15],["にんにく・生姜 少し",10],["しょうゆ・ごま油・塩こしょう・油",15]],
+ steps:["キャベツとにらを細かく切る","キャベツに塩少しをふり、5分おいて水をしぼる","肉と調味料をよく混ぜ、野菜も混ぜる","皮で包む（6個）","油をひいたフライパンに並べ、中火で2分","水50mlを入れ、ふたをして5分","ふたを取って水分をとばし、こんがりさせる","中まで火が通ったか確認する"]},
+{id:"teriyaki",name:"てりやきバーガー風",shop:"マクドナルド",price:400,unit:"1個",time:"20分",allergy:"小麦・卵・豚肉など（パンに乳が入ることも）",
+ items:[["バンズ 1個",50],["豚ひき肉 80g",105],["レタス 1枚",15],["マヨネーズ 大さじ1",10],["しょうゆ・みりん 各大さじ1、砂糖・片栗粉 各小さじ1",20],["油・塩 少し",5]],
+ steps:["肉に塩を混ぜ、バンズより少し大きく平らにする","中火で両面を焼く。ふたをして中まで火を通す","しょうゆ・みりん・砂糖・片栗粉を混ぜる","余分な油をふき、タレを入れて肉にからめる","バンズを軽く焼く","バンズ→レタス→マヨ→肉→バンズの順に重ねる"]}
+];
+const load=k=>{try{return localStorage.getItem(k)}catch(e){return null}};
+const store=(k,v)=>{try{localStorage.setItem(k,v)}catch(e){}};
+const box=(k,t)=>`<label><input type="checkbox" data-k="${k}" ${load(k)==="1"?"checked":""}><span>${t}</span></label>`;
+document.getElementById("list").innerHTML=recipes.map(r=>{
+ const cost=r.items.reduce((s,i)=>s+i[1],0);
+ return `<article data-id="${r.id}" data-price="${r.price}">
+<h2>${r.name}</h2>
+<div class="sub">${r.shop}の味をイメージ・${r.unit}・約${r.time}</div>
+<div class="price"><span>お店 ${r.price}円</span><span>おうち 約<input type="number" min="0" inputmode="numeric" aria-label="${r.name}の材料費" value="${load(r.id+"-cost")??cost}">円</span></div>
+<div class="save"></div>
+<div class="sub">アレルギー：${r.allergy}。使う商品の表示も確認してください。</div>
+<details><summary>材料を見る（買い物チェック）</summary>
+${r.items.map((i,n)=>box(r.id+"-i"+n,`${i[0]}（約${i[1]}円）`)).join("")}</details>
+<details><summary>作り方を見る</summary>
+${r.id!=="ramen"?'<p class="sub">⚠️ ひき肉は中まで必ず火を通す（赤い所がなく、肉汁が透明になるまで）。生肉にさわった手と道具は洗う。</p>':""}
+${r.steps.map((s,n)=>box(r.id+"-s"+n,`${n+1}. ${s}`)).join("")}</details>
+<p><button type="button">チェックを消す</button></p>
+</article>`}).join("");
+function update(a){
+ const input=a.querySelector("input[type=number]"),out=a.querySelector(".save");
+ if(input.value===""){out.textContent="材料費を入れてください";return}
+ const d=a.dataset.price-input.value;
+ out.textContent=d>0?`${d}円お得！（月4回で ${(d*4).toLocaleString()}円）`:d<0?`お店より${-d}円高いです`:"お店と同じ値段です";
+}
+document.querySelectorAll("article").forEach(a=>{
+ update(a);
+ a.addEventListener("input",e=>{
+  if(e.target.type==="number"){store(a.dataset.id+"-cost",e.target.value);update(a)}
+  else store(e.target.dataset.k,e.target.checked?"1":"0");
+ });
+ a.querySelector("button").onclick=()=>a.querySelectorAll("[type=checkbox]").forEach(c=>{c.checked=false;store(c.dataset.k,"0")});
+});
+</script>
+</body>
+</html>
